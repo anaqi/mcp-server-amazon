@@ -1,6 +1,6 @@
 import fs from 'fs'
 import puppeteer from 'puppeteer'
-import { AMAZON_COOKIES, AMAZON_PROFILE_DIR, AMAZON_USER_AGENT, CHROME_PATH, COOKIES_FILE_PATH, IS_BROWSER_VISIBLE } from './config.js'
+import { AMAZON_COOKIES, AMAZON_PROFILE_DIR, BROWSER_IDLE_CLOSE_MS, AMAZON_USER_AGENT, CHROME_PATH, COOKIES_FILE_PATH, IS_BROWSER_VISIBLE } from './config.js'
 
 /** Get the current timestamp like "2024-06-06_15-30-45" */
 export function getTimestamp() {
@@ -46,7 +46,9 @@ export async function launchPersistentBrowser(): Promise<puppeteer.Browser> {
     defaultViewport: null,
   })
   browser.on('disconnected', () => {
+    if (closing) return
     sharedBrowser = null
+    openPages.clear()
     console.error('[WARN] Persistent browser disconnected; it will be relaunched on the next request')
   })
   // Seed an empty profile from the cookie file once; after that the profile is the source of truth.
@@ -61,12 +63,56 @@ export async function launchPersistentBrowser(): Promise<puppeteer.Browser> {
   return browser
 }
 
+// Idle close: Chrome costs ~500 MB and the server is idle most of the day. Close it when nothing has used it for
+// BROWSER_IDLE_CLOSE_MS; the profile keeps the session, so the next call just relaunches it.
+const openPages = new Set<puppeteer.Page>()
+let lastUsed = Date.now()
+let closing: Promise<void> | null = null
+let idleTimer: NodeJS.Timeout | null = null
+// A caller that never closes its tab would keep Chrome open forever; past this, close anyway.
+const LEAKED_TAB_MS = 30 * 60 * 1000
+
+function startIdleWatch() {
+  if (idleTimer || !(BROWSER_IDLE_CLOSE_MS > 0)) return
+  idleTimer = setInterval(() => {
+    const idle = Date.now() - lastUsed
+    if (!sharedBrowser || closing) return
+    if ((openPages.size === 0 && idle >= BROWSER_IDLE_CLOSE_MS) || idle >= Math.max(LEAKED_TAB_MS, BROWSER_IDLE_CLOSE_MS)) {
+      void closeSharedBrowser(`idle for ${Math.round(idle / 60000)} min, ${openPages.size} tab(s) open`)
+    }
+  }, Math.min(60 * 1000, BROWSER_IDLE_CLOSE_MS))
+  idleTimer.unref()
+}
+
+async function closeSharedBrowser(reason: string) {
+  const pending = sharedBrowser
+  if (!pending) return
+  sharedBrowser = null
+  openPages.clear()
+  closing = (async () => {
+    try {
+      // A graceful close lets Chrome write the latest cookies to the profile.
+      await (await pending).close()
+      console.error(`[INFO] Closed the persistent browser (${reason}); it relaunches on the next request`)
+    } catch (error: any) {
+      console.error(`[WARN] Closing the persistent browser failed: ${error?.message || error}`)
+    } finally {
+      closing = null
+    }
+  })()
+  await closing
+}
+
 async function getSharedBrowser(): Promise<puppeteer.Browser> {
+  lastUsed = Date.now()
+  // Never start a second Chrome on the profile while the old one is still shutting down (profile lock).
+  while (closing) await closing
   if (!sharedBrowser) {
     sharedBrowser = launchPersistentBrowser().catch(error => {
       sharedBrowser = null
       throw error
     })
+    startIdleWatch()
   }
   return sharedBrowser
 }
@@ -84,6 +130,11 @@ export async function createBrowserAndPage(): Promise<{ browser: puppeteer.Brows
   if (AMAZON_PROFILE_DIR) {
     const browser = await getSharedBrowser()
     const page = await browser.newPage()
+    openPages.add(page)
+    page.once('close', () => {
+      openPages.delete(page)
+      lastUsed = Date.now()
+    })
     await preparePage(page)
     // Callers close what they were given when they finish. Hand them a handle that closes only their tab,
     // so the shared browser (and the session in it) stays open.

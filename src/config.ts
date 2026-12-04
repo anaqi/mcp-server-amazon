@@ -20,6 +20,10 @@ export const AMAZON_PROFILE_DIR = process.env.AMAZON_PROFILE_DIR || ''
 /** Chrome binary to use (pin the same build everywhere the profile is opened). Empty = Puppeteer's default. */
 export const CHROME_PATH = process.env.CHROME_PATH || ''
 
+// Persistent mode: close the shared Chrome after this long with no tool calls (it relaunches on the next one,
+// same profile). 0 keeps it open forever.
+export const BROWSER_IDLE_CLOSE_MS = Number(process.env.BROWSER_IDLE_CLOSE_MS ?? 10 * 60 * 1000)
+
 /**
  * User agent override. With a persistent profile the default is no override, so the user agent, client hints and
  * platform all match the real browser. Without one, the old fixed desktop user agent is kept.

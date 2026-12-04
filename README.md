@@ -72,6 +72,7 @@ Set `AMAZON_PROFILE_DIR` to keep one Chrome running on a persistent profile inst
 | `AMAZON_PROFILE_DIR` | Profile directory. One long-lived browser uses it; rotated cookies stay in it. |
 | `CHROME_PATH` | Chrome binary. Pin one build and use it everywhere the profile is opened. |
 | `IS_BROWSER_VISIBLE=true` | Run Chrome headed (e.g. on a virtual display) so it is not reported as headless. |
+| `BROWSER_IDLE_CLOSE_MS` | Close Chrome after this long without tool calls (default 600000 = 10 min; `0` = never). It relaunches on the next call with the same profile, so only that call is a few seconds slower. |
 | `AMAZON_USER_AGENT` | Optional override. Unset (the default with a profile) means the real browser's user agent, which keeps the user agent, client hints and platform consistent. |
 
 `amazonCookies.json` is then only used to seed an empty profile. Sign in once with `node build/login.js` on a
